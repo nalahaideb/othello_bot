@@ -1,0 +1,1 @@
+an ai made to play othello
