@@ -1,12 +1,24 @@
 from node import Node
-from board import SIZE
+from board import SIZE, FULL, search_dir
 
-#      U  D  L  R  DRU DLU DDR DDL
-# bit: 7  6  5  4   3   2   1   0
-U, D, L, R, DRU, DLU, DDR, DDL = (1 << i for i in range(7, -1, -1))
+#search_dir steps over square indices = (row * SIZE + col)
+#up, down, left, right, up-right, up-left, down-right, down-left
+STEPS = [-SIZE, SIZE, -1, 1, -SIZE + 1, -SIZE - 1, SIZE + 1, SIZE - 1]
 
-#(dx, dy) step for each direction (UDLR, diags)
-DELTAS = [(-1, 1), (1, 1), (-1, -1), (1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)]
+#lookahead max for search,
+#depth 0 = agents turn (max)
+#odd = opponents turn (min)
+MAX_DEPTH = 3
+
+CORNERS = {0, SIZE - 1, SIZE * (SIZE - 1), SIZE * SIZE - 1}
+
+#priority is given to corners > walls > any other spot
+#lower score is better
+def priority(n):
+    if n in CORNERS:
+        return 0
+    r, c = n // SIZE, n % SIZE
+    return 1 + min(r, c, SIZE - 1 - r, SIZE - 1 - c)
 
 class Agent:
     #opponent is another agent's board, root is its own board
@@ -32,82 +44,128 @@ class Agent:
 
         self.enemy_set=enemy_state
         self.set_=state
-        #table of direction checks, indexed by bit number (same order as DELTAS)
-        #DDL DDR DLU DRU R L D U
-        self.checks = [
-            self.DDL, self.DDR, self.DLU, self.DRU,
-            self.right, self.left, self.down, self.up,
-        ]
-    #move/search actions
+        
+    #===================move/search actions==========================
 
-    #find cardinal spots U,D,L,R
-    def up(self, x, y):
-        y0 = y-1
-        return y0 >= 0 and not (self.root.get(x, y0) or self.opponent.get(x, y0))
-    def down(self, x, y):
-        y0 = y+1
-        return y0 <= SIZE and not (self.root.get(x, y0) or self.opponent.get(x, y0))
-    def left(self, x, y):
-        x0 = x-1
-        return x0 - 1 >= 0 and not (self.root.get(x0, y) or self.opponent.get(x0, y))
-    def right(self, x, y):
-        x0 = x+1
-        return x0 <= SIZE and not (self.root.get(x0, y) or self.opponent.get(x0, y))
+    #bitmask of the opponent pieces a piece on square n would flip
+    #scanning from current pos to SIZE - dir and seeing > 1 piece followed by
+    #our own piece ensures a legal move, otherwise move is illegal
+    def flips(self, n):
+        agent_ = self.root.board.bits
+        opp = self.opponent.board.bits
 
-    #find diag spots DRU, DLU, DDR, DDL
-    def DRU(self, x, y):
-        x0 = x+1
-        y0 = y-1
-        return y0 >= 0 and not (self.root.get(x0, y0) or self.opponent.get(x0, y0))
-    def DLU(self, x, y):
-        x0 = x-1
-        y0 = y-1
-        return x0 <= SIZE and not (self.root.get(x0, y0) or self.opponent.get(x0, y0))
-    def DDR(self, x, y):
-        x0 = x+1
-        y0 = y+1
-        return y0 >= 0 and not (self.root.get(x0, y0) or self.opponent.get(x0, y0))
-    def DDL(self, x, y):
-        x0 = x-1
-        y0 = y+1
-        return y0 <= SIZE and not (self.root.get(x0, y0) or self.opponent.get(x0, y0))
+        #off the board or already taken, cant be valid and shift > -1
+        if not 0 <= n < SIZE * SIZE or (agent_ | opp) >> n & 1:
+            return 0
+        
+        flipped = 0
+        
+        for step in STEPS:
+            line = 0
+            
+            for sq in search_dir(n, step):
+                if opp >> sq & 1:
+                    line |= 1 << sq
+                    continue
 
-    #bitmask of open directions around (x, y), i.e. 0b00001111 = all diagonals open
-    def open_dirs(self, x, y):
-        mask = 0
-        for i in range(8):
-            if self.checks[i](x, y):
-                mask |= 1 << i
-        return mask
+                if line and agent_ >> sq & 1:
+                    flipped |= line
+                #empty square, or piece with nothing trapped
+                break
+        return flipped
 
-    #spawn a child node for every open opponent square, return the first one or None (for now, ai is only picking first move in the mask)
-    def send_move(self):
-        #iterate over enemy positions in enemy set, check diags + UDLR for all
-        #possible valid moves. for now, pick one at random and ensure the two
-        #dumb ai can finish a game without making an illegal move
-        enemy_pos = [(x,y) for (x,y) in self.enemy_set if self.opponent.get(x,y)]
+    #spawn a child node for every legal square next to an
+    #opponent piece, return them all
+    def spawn_children(self):
 
-        #spawn another child instance to analyze other potential moves, each node
-        #is only analyzing one move
         spawned = []
-        for (x,y) in enemy_pos:
-            mask = self.open_dirs(x, y)
-            while mask:
-                #lowest set bit
-                low = mask & -mask
-                #its index, 0..7
-                i = low.bit_length() - 1
-                #clear that bit
-                mask &= mask - 1            
-                dx, dy = DELTAS[i]
-                child = self.root.board.copy()
-                child.set(x + dx, y + dy)
-                spawned.append(self.root.add_child(child))
+        seen = 0
+        
+        #enemy pieces come from opponent bits
+        bits = self.opponent.board.bits & FULL
+        while bits:
 
-        #right now this just picks the first available option
-        if spawned:
-            return spawned[0]
-        return None
+            #lowest set bit = an opponent piece
+            #also its index
+            e = (bits & -bits).bit_length() - 1
+
+            #clear bit
+            bits &= bits - 1
+
+            for step in STEPS:
+                line = search_dir(e, step)
+
+                if not line:
+                    continue
+                n = line[0]
+                sq = 1 << n
+                if seen & sq:
+                    continue
+                seen |= sq
+                f = self.flips(n)
+
+                if not f:
+                    continue
+
+                #new board from child node
+                child = self.root.board.copy()
+                child.bits |= sq | f
+                spawned.append(self.root.add_child(child))
+        return spawned
+
+    #leaf score from the depth-0 agent
+    #root 
+    def value(self):
+        diff = self.root.board.count() - self.opponent.board.count()
+
+        if self.depth % 2 == 0:
+            return diff
+        return -diff
+
+    #minimax, returns tuple of (value, best child)
+    def search(self):
+        maximizing = self.depth % 2 == 0
+
+        if self.depth >= MAX_DEPTH:
+            return self.value(), None
+        children = self.spawn_children()
+
+        if not children:
+            return self.value(), None
+
+        if self.depth == 0:
+            #keep best priority tier
+            empty = ~(self.root.board.bits | self.opponent.board.bits)
+            ranks = [priority((c.board.bits & empty).bit_length() - 1) for c in children]
+            top = min(ranks)
+            children = [c for c, r in zip(children, ranks) if r == top]
+            
+        best_val, best_child = None, None
+        
+        #opponent max
+        for child in children:
+            opp = self.opponent.board.copy()
+            opp.bits &= ~child.board.bits
+            reply = Agent(child, Node(opp), self.depth + 1)
+            val, _ = reply.search()
+
+            if best_val is None or (val > best_val if maximizing else val < best_val):
+                best_val, best_child = val, child
+        return best_val, best_child
+
+    #return the best child node found by search(), or none for no move
+    def send_move(self):
+        _, child = self.search()
+        return child
 
     def play(self):
-        pass
+        child = self.send_move()
+
+        if child is None:
+            return False
+
+        #apply updates to opponents board if child node found a legal move
+        self.root.board.bits = child.board.bits
+        self.opponent.board.bits &= ~child.board.bits
+        self.root.children = []
+        return True

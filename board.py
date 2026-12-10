@@ -7,6 +7,18 @@ FULL = (1 << (SIZE * SIZE)) - 1
 def bit(row, col):
     return 1 << (row * SIZE + col)
 
+def search_dir(start, step):
+    squares = []
+    if not 0 <= start < SIZE * SIZE or step == 0:
+        return squares
+    prev = start
+    pos = start + step
+    while 0 <= pos < SIZE * SIZE and abs(pos % SIZE - prev % SIZE) <= 1:
+        squares.append(pos)
+        prev = pos
+        pos += step
+    return squares
+
 def _print_grid(symbol_at):
     border = "  +" + "---+" * SIZE
     print("    " + "   ".join("abcdefgh"[:SIZE]))
@@ -66,7 +78,6 @@ class Board:
     def __repr__(self):
         name = "B" if self.color == BLACK else "W"
         return f"Board(color={name}, bits={self.bits:#018x})"
-
 
 def initial_board(color):
     if color == BLACK:

@@ -1,4 +1,4 @@
-from board import Board, FULL, BLACK, WHITE, initial_board, print_boards
+from board import Board, BLACK, WHITE, initial_board, print_boards
 from node import Node
 from agent import Agent
 
@@ -54,16 +54,33 @@ def manual_mode(black, white):
 
 def battle(black, white):
     #white goes first
-    turn = 1
-    while black.root.board.count() + white.root.board.count() != FULL:
-        if turn:
+    turn = WHITE
+    passes = 0
+    while passes < 2:
+        if turn == WHITE:
             print("white's turn")
-            white.play()
+            moved = white.play()
         else:
             print("black's turn")
-            black.play()
-        print(black.root.board.bits, white.root.board.bits)
+            moved = black.play()
+        if moved:
+            passes = 0
+        else:
+            print("no legal move, pass")
+            passes += 1
+        print_boards(black.root.board.bits, white.root.board.bits)
         print()
+        turn = BLACK if turn == WHITE else WHITE
+
+    b = black.root.board.count()
+    w = white.root.board.count()
+    print("final: black", b, "white", w)
+    if b > w:
+        print("black wins")
+    elif w > b:
+        print("white wins")
+    else:
+        print("draw")
 #============================================================================#
 def main():
     black_root = Node(initial_board(BLACK))

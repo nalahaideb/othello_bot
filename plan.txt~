@@ -1,0 +1,25 @@
+*managing game state:
+
+list of moves can be kept in a string or list, and tupled with the board state,
+might be costly depending on memory size in the server
+
+*generating subtree permutations:
+
+? how does CSP fit in with all of the below
+->CSP helps generate the movespace and narrow it down: list all opponent tiles,
+make a constraint that it has to have at least 1 flank space available AND has at least 1 of your own tiles adjacent to it, in a chain or otherwise.
+
+? how to track what moves are possible in bitboard. need to translate bitboard into 3-d coordinate space
+
+need legal moves, and to iterate over possible legal moves
+
+each legal move makes its own child, which generates its own subtree of possible
+future moves for both black / white
+
+writing one writes it for all nodes, so write it to be fast
+
+*optimizations:
+
+find someway to use pass-by-ref
+
+keep as little state as required to make good moves
